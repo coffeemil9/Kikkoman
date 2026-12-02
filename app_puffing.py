@@ -134,6 +134,7 @@ event_dates_for_PP1 = {
     "2026-07-09 16:00:00": "CB Bearing Water Line Solenoid Valve Change",
     "2026-08-08 10:40:00": "Seal Water Preassure Low",
     "2026-10-06 8:00:00": "Power Surge happen <br> CB Broken and Change the blower",
+    "2026-11-18 18:00:00": "FRV交換",
 }
 
 event_dates_for_PP2 = {

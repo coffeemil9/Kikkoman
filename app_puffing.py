@@ -485,11 +485,12 @@ if not raw_data.empty:
         st.warning("No data available in the selected date range.")
     else:
         # Navigation Tabs
-        tab1, tab_ma, tab2, tab3, tab4 = st.tabs(
+        tab1, tab_ma, tab2, tab_scatter, tab3, tab4 = st.tabs(
             [
                 "📈 Multi-Graph Trend",
                 "📊 Multi-Graph (Moving Avg)",
                 "🔀 Overlaid Multi-Tag",
+                "🔵 Scatter Plot",
                 "📅 Maintenance & Event Logs",
                 "📋 Raw Data Table",
             ]
@@ -756,6 +757,181 @@ if not raw_data.empty:
                 add_highlight_ranges(fig2, plot_data, highlight_ranges)
 
             st.plotly_chart(fig2, use_container_width=True)
+
+        # --- NEW TAB: Scatter Plot (散布図・ハイライト期間ごとの色分け対応) ---
+        with tab_scatter:
+            st.subheader(f"Scatter Plot Analysis ({puffing_target})")
+
+            col_sc1, col_sc2 = st.columns(2)
+            x_tag = col_sc1.selectbox(
+                "Select X-Axis Tag:",
+                available_tags,
+                index=None,
+                placeholder="Choose X-Axis tag...",
+                key="scatter_x_tag",
+            )
+            y_tag = col_sc2.selectbox(
+                "Select Y-Axis Tag:",
+                available_tags,
+                index=None,
+                placeholder="Choose Y-Axis tag...",
+                key="scatter_y_tag",
+            )
+
+            col_sc_opt1, col_sc_opt2, col_sc_opt3, col_sc_opt4 = st.columns([1.2, 1.2, 1, 1])
+            show_other_points = col_sc_opt1.checkbox(
+                "Show Points Outside Highlights",
+                value=True,
+                key="scatter_show_other",
+            )
+            show_trendline = col_sc_opt2.checkbox(
+                "Show Linear Trendline",
+                value=False,
+                key="scatter_trendline",
+            )
+            marker_size = col_sc_opt3.slider(
+                "Marker Size:",
+                min_value=2,
+                max_value=14,
+                value=6,
+                step=1,
+                key="scatter_marker_size",
+            )
+            marker_opacity = col_sc_opt4.slider(
+                "Marker Opacity:",
+                min_value=0.1,
+                max_value=1.0,
+                value=0.7,
+                step=0.05,
+                key="scatter_marker_opacity",
+            )
+
+            if not x_tag or not y_tag:
+                st.warning("Please select both X-Axis and Y-Axis tags to display the scatter plot.")
+            else:
+                scatter_df = plot_data[["TimeStamp", x_tag, y_tag]].dropna()
+
+                if scatter_df.empty:
+                    st.warning("No valid numeric data available for the selected tags.")
+                else:
+                    fig_sc = go.Figure()
+                    stats_rows = []
+
+                    def _add_scatter_group(df_grp, name, color, opacity_val, is_background=False):
+                        if df_grp.empty:
+                            return
+                        fig_sc.add_trace(
+                            go.Scatter(
+                                x=df_grp[x_tag],
+                                y=df_grp[y_tag],
+                                mode="markers",
+                                name=name,
+                                marker=dict(
+                                    color=color,
+                                    size=marker_size if not is_background else max(2, marker_size - 1),
+                                    opacity=opacity_val,
+                                ),
+                                customdata=df_grp["TimeStamp"].dt.strftime("%Y-%m-%d %H:%M:%S"),
+                                hovertemplate=(
+                                    f"<b>{name}</b><br>"
+                                    "Time: %{customdata}<br>"
+                                    f"{x_tag}: %{{x:.3f}}<br>"
+                                    f"{y_tag}: %{{y:.3f}}<extra></extra>"
+                                ),
+                            )
+                        )
+
+                        # Calculate summary stats
+                        corr_val = df_grp[x_tag].corr(df_grp[y_tag]) if len(df_grp) >= 2 else np.nan
+                        stats_rows.append(
+                            {
+                                "Group": name,
+                                "Points": len(df_grp),
+                                f"X Mean ({x_tag})": round(df_grp[x_tag].mean(), 3),
+                                f"Y Mean ({y_tag})": round(df_grp[y_tag].mean(), 3),
+                                "Correlation (r)": round(corr_val, 4) if pd.notna(corr_val) else None,
+                            }
+                        )
+
+                        # Optional linear trendline
+                        if show_trendline and len(df_grp) >= 2 and df_grp[x_tag].nunique() >= 2:
+                            try:
+                                slope, intercept = np.polyfit(df_grp[x_tag], df_grp[y_tag], 1)
+                                x_line = np.array([df_grp[x_tag].min(), df_grp[x_tag].max()])
+                                y_line = slope * x_line + intercept
+                                fig_sc.add_trace(
+                                    go.Scatter(
+                                        x=x_line,
+                                        y=y_line,
+                                        mode="lines",
+                                        name=f"{name} (Trend)",
+                                        line=dict(color=color, width=2, dash="dash"),
+                                        showlegend=True,
+                                    )
+                                )
+                            except Exception:
+                                pass
+
+                    if highlight_ranges:
+                        # Identify points belonging to any highlight range
+                        any_highlight_mask = pd.Series(False, index=scatter_df.index)
+                        group_masks = []
+
+                        for i, hr in enumerate(highlight_ranges):
+                            mask = (scatter_df["TimeStamp"] >= hr["start"]) & (
+                                scatter_df["TimeStamp"] <= hr["end"]
+                            )
+                            any_highlight_mask |= mask
+                            label_text = (
+                                hr["label"]
+                                if hr.get("label")
+                                else f"Highlight #{i + 1} ({hr['start'].strftime('%m/%d %H:%M')} - {hr['end'].strftime('%m/%d %H:%M')})"
+                            )
+                            group_masks.append((mask, label_text, hr["color"]))
+
+                        # 1. Plot unhighlighted background points first
+                        if show_other_points:
+                            other_df = scatter_df[~any_highlight_mask]
+                            _add_scatter_group(
+                                other_df,
+                                "Other (Outside Highlights)",
+                                "#B0B0B0",
+                                max(0.15, marker_opacity * 0.45),
+                                is_background=True,
+                            )
+
+                        # 2. Plot each highlight range with its selected color
+                        for mask, label_text, color in group_masks:
+                            sub_df = scatter_df[mask]
+                            _add_scatter_group(sub_df, label_text, color, marker_opacity)
+                    else:
+                        st.info(
+                            "💡 Turn on **🎨 Highlight Specific Date/Time Ranges** above to color-code points by specific time periods."
+                        )
+                        _add_scatter_group(scatter_df, "All Data", "#1f77b4", marker_opacity)
+
+                    fig_sc.update_layout(
+                        title=dict(
+                            text=f"{puffing_target} - Scatter Plot: {x_tag} vs {y_tag}",
+                            x=0.5,
+                        ),
+                        xaxis_title=x_tag,
+                        yaxis_title=y_tag,
+                        height=650,
+                        legend=dict(
+                            orientation="h",
+                            yanchor="top",
+                            y=-0.15,
+                            xanchor="center",
+                            x=0.5,
+                        ),
+                    )
+
+                    st.plotly_chart(fig_sc, use_container_width=True)
+
+                    if stats_rows:
+                        st.markdown("**📊 Group Summary Statistics**")
+                        st.dataframe(pd.DataFrame(stats_rows), use_container_width=True)
 
         # --- TAB 3: Maintenance & Event Logs ---
         with tab3:

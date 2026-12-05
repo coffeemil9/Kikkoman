@@ -357,9 +357,10 @@ if not raw_data.empty:
         st.warning("No data available in the selected date range.")
     else:
         # Navigation Tabs
-        tab1, tab2, tab3, tab4 = st.tabs(
+        tab1, tab_ma, tab2, tab3, tab4 = st.tabs(
             [
                 "📈 Multi-Graph Trend",
+                "📊 Multi-Graph (Moving Avg)",
                 "🔀 Overlaid Multi-Tag",
                 "📅 Maintenance & Event Logs",
                 "📋 Raw Data Table",
@@ -437,6 +438,119 @@ if not raw_data.empty:
                     add_event_history_annotations(fig1, plot_data, event_dates)
 
                 st.plotly_chart(fig1, use_container_width=True)
+
+        # --- NEW TAB: Multi-Graph Moving Average (移動平均グラフ) ---
+        with tab_ma:
+            st.subheader(f"Multi-Graph Moving Average Analysis ({puffing_target})")
+
+            col_ma1, col_ma2 = st.columns([1, 2])
+            with col_ma1:
+                ma_hours = st.number_input(
+                    "Moving Average Window (Hours):",
+                    min_value=0.1,
+                    max_value=720.0,
+                    value=6.0,
+                    step=0.5,
+                    help="移動平均をとる時間幅を入力してください（例: 0.5 = 30分, 24 = 1日）",
+                    key="ma_window_hours",
+                )
+            with col_ma2:
+                selected_tags_ma = st.multiselect(
+                    "Select Tags to Plot (Moving Average):",
+                    available_tags,
+                    default=available_tags[:2] if len(available_tags) >= 2 else available_tags,
+                    key="selected_tags_ma",
+                )
+
+            col_opt1, col_opt2 = st.columns(2)
+            show_raw_bg = col_opt1.checkbox(
+                "Show Raw Data in Background", value=True, key="ma_show_raw"
+            )
+            include_feed_rate_ma = col_opt2.checkbox(
+                "Overlay Feed Rate Moving Avg (if available)",
+                value=False,
+                key="ma_feed_rate",
+            )
+
+            if not selected_tags_ma:
+                st.warning("Please select at least one tag to display.")
+            else:
+                # 時間幅を分単位の文字列に変換（小数入力にも対応するため）
+                window_mins = max(1, int(round(ma_hours * 60)))
+                window_str = f"{window_mins}min"
+
+                # TimeStampをインデックスにして移動平均を計算
+                ma_df = plot_data.set_index("TimeStamp")
+                num_tags_ma = len(selected_tags_ma)
+
+                fig_ma = make_subplots(
+                    rows=num_tags_ma,
+                    cols=1,
+                    shared_xaxes=True,
+                    vertical_spacing=0.08 / max(1, num_tags_ma - 1) if num_tags_ma > 1 else 0.05,
+                    subplot_titles=[f"Tag: {t} ({ma_hours}h Moving Avg)" for t in selected_tags_ma],
+                )
+
+                feed_col = [c for c in plot_data.columns if "Feed Rate" in c]
+
+                for idx, tag in enumerate(selected_tags_ma, start=1):
+                    # 生データを背景に薄く表示（チェックボックスON時）
+                    if show_raw_bg:
+                        fig_ma.add_trace(
+                            go.Scatter(
+                                x=ma_df.index,
+                                y=ma_df[tag],
+                                mode="lines",
+                                name=f"{tag} (Raw)",
+                                line=dict(color="lightgray", width=1),
+                                opacity=0.5,
+                            ),
+                            row=idx,
+                            col=1,
+                        )
+
+                    # 移動平均を計算してプロット
+                    ma_series = ma_df[tag].rolling(window=window_str, min_periods=1).mean()
+                    fig_ma.add_trace(
+                        go.Scatter(
+                            x=ma_series.index,
+                            y=ma_series,
+                            mode="lines",
+                            name=f"{tag} ({ma_hours}h MA)",
+                            line=dict(width=2.5),
+                        ),
+                        row=idx,
+                        col=1,
+                    )
+
+                    # Feed Rateの移動平均を重ね合わせ（チェックボックスON時）
+                    if include_feed_rate_ma and feed_col:
+                        feed_ma = ma_df[feed_col[0]].rolling(window=window_str, min_periods=1).mean()
+                        fig_ma.add_trace(
+                            go.Scatter(
+                                x=feed_ma.index,
+                                y=feed_ma,
+                                mode="lines",
+                                name=f"Feed Rate ({ma_hours}h MA)",
+                                line=dict(dash="dot", color="gray"),
+                                opacity=0.7,
+                            ),
+                            row=idx,
+                            col=1,
+                        )
+
+                fig_ma.update_layout(
+                    height=max(400, 300 * num_tags_ma),
+                    title_text=f"{puffing_target} - {ma_hours}h Moving Average Trends (Synchronized X-Axis)",
+                    showlegend=False,
+                    xaxis_type="date",
+                )
+
+                # イベントアノテーションの表示
+                if show_events:
+                    add_event_history_annotations(fig_ma, plot_data, event_dates)
+
+                st.plotly_chart(fig_ma, use_container_width=True)
 
         # --- TAB 2: Multi-Tag Comparison (左右2軸で複数重ね合わせ) ---
         with tab2:

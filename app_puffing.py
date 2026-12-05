@@ -378,7 +378,8 @@ if not raw_data.empty:
             selected_tags = st.multiselect(
                 "Select Tags to Plot (Each gets its own synchronized graph):",
                 available_tags,
-                default=available_tags[:2] if len(available_tags) >= 2 else available_tags,
+                # default=available_tags[:2] if len(available_tags) >= 2 else available_tags,
+                default=[],
             )
 
             include_feed_rate = st.checkbox(
@@ -458,7 +459,8 @@ if not raw_data.empty:
                 selected_tags_ma = st.multiselect(
                     "Select Tags to Plot (Moving Average):",
                     available_tags,
-                    default=available_tags[:2] if len(available_tags) >= 2 else available_tags,
+                    # default=available_tags[:2] if len(available_tags) >= 2 else available_tags,
+                    default=[],
                     key="selected_tags_ma",
                 )
 

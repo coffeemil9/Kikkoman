@@ -562,7 +562,8 @@ if not raw_data.empty:
             tags_left = col_tag1.multiselect(
                 "Select Left Y-Axis Tags:",
                 available_tags,
-                default=[available_tags[0]] if available_tags else [],
+                # default=[available_tags[0]] if available_tags else [],
+                default=[],
                 key="tags_left",
             )
             tags_right = col_tag2.multiselect(

@@ -224,6 +224,51 @@ def add_event_history_annotations(fig, plot_data, event_dates):
                 font=dict(size=10, color="red"),
             )
 
+def add_highlight_ranges(fig, plot_data, highlight_ranges):
+    """Add semi-transparent vertical highlight bands (vrect) across all subplots."""
+    if plot_data.empty or "TimeStamp" not in plot_data.columns or not highlight_ranges:
+        return
+
+    min_plot_date = plot_data["TimeStamp"].min()
+    max_plot_date = plot_data["TimeStamp"].max()
+
+    for hr in highlight_ranges:
+        h_start = hr["start"]
+        h_end = hr["end"]
+        if h_end <= h_start:
+            continue
+        # Only draw if the highlight range overlaps with the displayed date range
+        if h_end < min_plot_date or h_start > max_plot_date:
+            continue
+
+        clamped_start = max(h_start, min_plot_date)
+        clamped_end = min(h_end, max_plot_date)
+
+        fig.add_vrect(
+            x0=clamped_start,
+            x1=clamped_end,
+            fillcolor=hr["color"],
+            opacity=hr["opacity"],
+            layer="below",
+            line_width=0,
+        )
+
+        if hr.get("label"):
+            midpoint = clamped_start + (clamped_end - clamped_start) / 2
+            fig.add_annotation(
+                x=midpoint,
+                y=1,
+                xref="x",
+                yref="paper",
+                text=hr["label"],
+                showarrow=False,
+                yshift=22,
+                font=dict(size=11, color="#333333"),
+                bgcolor=hr["color"],
+                opacity=0.85,
+            )
+
+
 
 def get_event_dataframe(event_dates_dict):
     """Convert event dates dictionary into a clean Pandas DataFrame for table display."""
@@ -343,8 +388,91 @@ if not raw_data.empty:
     end_date = col_d2.date_input("End Date", max_dt.date())
     end_time = col_t2.time_input("End Time", time(23, 59))
 
-    # ★ イベントログ（縦の赤線）表示切替チェックボックス
-    show_events = st.checkbox("🚩 Show Maintenance/Event Annotations on Charts", value=True)
+    # ★ イベントログ（縦の赤線）表示切替チェックボックス & ハイライト設定
+    col_chk1, col_chk2 = st.columns(2)
+    show_events = col_chk1.checkbox("🚩 Show Maintenance/Event Annotations on Charts", value=True)
+    enable_highlight = col_chk2.checkbox("🎨 Highlight Specific Date/Time Ranges", value=False)
+
+    highlight_ranges = []
+    if enable_highlight:
+        with st.expander("🎨 Highlight Range Settings", expanded=True):
+            col_h_cfg1, col_h_cfg2 = st.columns([1, 2])
+            num_highlights = col_h_cfg1.number_input(
+                "Number of Highlight Ranges:",
+                min_value=1,
+                max_value=10,
+                value=1,
+                step=1,
+                key="num_highlights",
+            )
+            highlight_opacity = col_h_cfg2.slider(
+                "Highlight Opacity (濃さ):",
+                min_value=0.05,
+                max_value=0.50,
+                value=0.20,
+                step=0.05,
+                key="highlight_opacity",
+            )
+
+            default_colors = [
+                "#FFD700",  # Gold / Yellow
+                "#87CEEB",  # Sky Blue
+                "#90EE90",  # Light Green
+                "#FFB6C1",  # Light Pink
+                "#DDA0DD",  # Plum / Purple
+                "#FFA07A",  # Light Salmon
+            ]
+
+            for i in range(int(num_highlights)):
+                st.markdown(f"**Highlight Range #{i + 1}**")
+                c1, c2, c3, c4, c5, c6 = st.columns([1.2, 1, 1.2, 1, 0.7, 1.5])
+                h_start_date = c1.date_input(
+                    "Start Date",
+                    start_date,
+                    key=f"h_start_date_{i}",
+                )
+                h_start_time = c2.time_input(
+                    "Start Time",
+                    time(0, 0),
+                    key=f"h_start_time_{i}",
+                )
+                h_end_date = c3.date_input(
+                    "End Date",
+                    start_date,
+                    key=f"h_end_date_{i}",
+                )
+                h_end_time = c4.time_input(
+                    "End Time",
+                    time(23, 59),
+                    key=f"h_end_time_{i}",
+                )
+                h_color = c5.color_picker(
+                    "Color",
+                    default_colors[i % len(default_colors)],
+                    key=f"h_color_{i}",
+                )
+                h_label = c6.text_input(
+                    "Label (Optional)",
+                    value="",
+                    placeholder="e.g. Test Run",
+                    key=f"h_label_{i}",
+                )
+
+                h_start_dt = pd.to_datetime(f"{h_start_date} {h_start_time}")
+                h_end_dt = pd.to_datetime(f"{h_end_date} {h_end_time}")
+
+                if h_end_dt <= h_start_dt:
+                    st.warning(f"Highlight Range #{i + 1}: End Date/Time must be after Start Date/Time.")
+                else:
+                    highlight_ranges.append(
+                        {
+                            "start": h_start_dt,
+                            "end": h_end_dt,
+                            "color": h_color,
+                            "opacity": highlight_opacity,
+                            "label": h_label.strip(),
+                        }
+                    )
 
     start_dt = pd.to_datetime(f"{start_date} {start_time}")
     end_dt = pd.to_datetime(f"{end_date} {end_time}")
@@ -378,7 +506,6 @@ if not raw_data.empty:
             selected_tags = st.multiselect(
                 "Select Tags to Plot (Each gets its own synchronized graph):",
                 available_tags,
-                # default=available_tags[:2] if len(available_tags) >= 2 else available_tags,
                 default=[],
             )
 
@@ -438,6 +565,9 @@ if not raw_data.empty:
                 if show_events:
                     add_event_history_annotations(fig1, plot_data, event_dates)
 
+                if highlight_ranges:
+                    add_highlight_ranges(fig1, plot_data, highlight_ranges)
+
                 st.plotly_chart(fig1, use_container_width=True)
 
         # --- NEW TAB: Multi-Graph Moving Average (移動平均グラフ) ---
@@ -459,7 +589,6 @@ if not raw_data.empty:
                 selected_tags_ma = st.multiselect(
                     "Select Tags to Plot (Moving Average):",
                     available_tags,
-                    # default=available_tags[:2] if len(available_tags) >= 2 else available_tags,
                     default=[],
                     key="selected_tags_ma",
                 )
@@ -552,6 +681,9 @@ if not raw_data.empty:
                 if show_events:
                     add_event_history_annotations(fig_ma, plot_data, event_dates)
 
+                if highlight_ranges:
+                    add_highlight_ranges(fig_ma, plot_data, highlight_ranges)
+
                 st.plotly_chart(fig_ma, use_container_width=True)
 
         # --- TAB 2: Multi-Tag Comparison (左右2軸で複数重ね合わせ) ---
@@ -562,8 +694,7 @@ if not raw_data.empty:
             tags_left = col_tag1.multiselect(
                 "Select Left Y-Axis Tags:",
                 available_tags,
-                # default=[available_tags[0]] if available_tags else [],
-                default=[],
+                default=[available_tags[0]] if available_tags else [],
                 key="tags_left",
             )
             tags_right = col_tag2.multiselect(
@@ -620,6 +751,9 @@ if not raw_data.empty:
             # ★ チェックボックスがONの場合のみイベントアノテーションを追加
             if show_events:
                 add_event_history_annotations(fig2, plot_data, event_dates)
+
+            if highlight_ranges:
+                add_highlight_ranges(fig2, plot_data, highlight_ranges)
 
             st.plotly_chart(fig2, use_container_width=True)
 
